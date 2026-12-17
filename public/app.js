@@ -595,6 +595,16 @@
     });
   }
 
+  // Meta took the message but is holding it (template pacing); it is
+  // released or dropped later, so it must not be presented as delivered.
+  function isHeldByMeta(result) {
+    return Boolean(
+      result &&
+        result.success &&
+        result.messageStatus === 'held_for_quality_assessment'
+    );
+  }
+
   async function sendOneOrder(order, btn, tr) {
     btn.disabled = true;
     const original = btn.textContent;
@@ -615,10 +625,16 @@
         const stCell = tr.children[5];
         if (stCell) stCell.innerHTML = statusBadge('pending');
         btn.textContent = 'تم ✓';
-        toast(
-          `تم إرسال التأكيد للأوردر ${order.name || order.order_number}`,
-          'ok'
-        );
+        const name = order.name || order.order_number;
+        if (isHeldByMeta(r.result)) {
+          if (cell) cell.innerHTML = '<span class="pill">محجوزة عند Meta</span>';
+          toast(
+            `Meta استلمت رسالة الأوردر ${name} وحجزتها مؤقتًا لفحص جودة القالب. ` +
+              'ماتبعتهاش تاني عشان ماتتكررش عند العميل.'
+          );
+        } else {
+          toast(`تم إرسال التأكيد للأوردر ${name}`, 'ok');
+        }
       } else {
         btn.disabled = false;
         btn.textContent = original;
@@ -643,8 +659,10 @@
     $('unconfirmedError').classList.add('hidden');
     try {
       const r = await api('/api/orders/send-all', { method: 'POST' });
+      const held = (r.results || []).filter(isHeldByMeta).length;
       const summary =
         `تمت محاولة ${r.attempted} — نجح ${r.sent} · فشل ${r.failed}` +
+        (held > 0 ? ` · منهم ${held} محجوزة عند Meta (ماتبعتهاش تاني)` : '') +
         (r.remaining > 0 ? ` · متبقّي ${r.remaining}` : '');
       $('unconfirmedMeta').textContent = summary;
       toast(

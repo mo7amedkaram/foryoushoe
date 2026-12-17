@@ -483,16 +483,23 @@ async function postTemplatePayload(payload) {
   // (rare for /messages but possible for pacing / policy notices) and
   // also returns a per-message `message_status`. "accepted" means the
   // payload was queued — it is NOT a delivery guarantee, but it IS the
-  // correct success criterion for the send call itself. Anything other
-  // than accepted/sent/delivered/read on the send response is treated
-  // as a failure so it is not silently logged as success.
+  // correct success criterion for the send call itself.
+  // "held_for_quality_assessment" (template pacing) also means Meta took
+  // the message: it is released later, or dropped with a `failed` status
+  // callback (132015). Reporting it as a failure invites a resend, which
+  // duplicates the message once Meta releases it. Any other status
+  // (e.g. "paused") is a failure so it is not silently logged as success.
   const graphError = json && json.error ? json.error : null;
   const msgStatus = msg0 && msg0.message_status;
   const statusOk =
     !msgStatus ||
-    ['accepted', 'sent', 'delivered', 'read'].includes(
-      String(msgStatus).toLowerCase()
-    );
+    [
+      'accepted',
+      'sent',
+      'delivered',
+      'read',
+      'held_for_quality_assessment',
+    ].includes(String(msgStatus).toLowerCase());
   const success = Boolean(res.ok && messageId && !graphError && statusOk);
 
   return {

@@ -1118,6 +1118,7 @@ app.post(
             order_number:
               (out && out.order_number) || item.order_number,
             success: Boolean(out && out.success),
+            messageStatus: (out && out.messageStatus) || null,
             response: (out && out.response) || '',
           });
         }
@@ -1503,6 +1504,7 @@ async function processOrder(
       success: m.success,
       httpStatus: m.httpStatus,
       messageId: m.messageId || null,
+      messageStatus: m.messageStatus || null,
       raw: m.messageId ? `msg ${m.messageId} :: ${m.raw}` : m.raw,
       headerImageUsed: m.headerImageUsed || headerImageUrl,
     };
@@ -1528,6 +1530,7 @@ async function processOrder(
     },
     success: sendResult.success,
     messageId: sendResult.messageId || null,
+    messageStatus: sendResult.messageStatus || null,
     response: `[${source}] HTTP ${sendResult.httpStatus} :: ${sendResult.raw}`,
   };
   await insertLog(rec);

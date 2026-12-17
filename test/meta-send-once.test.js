@@ -42,6 +42,58 @@ test('an image delivery failure never triggers a second /messages request', asyn
   }
 });
 
+for (const { status, success } of [
+  { status: 'accepted', success: true },
+  { status: 'held_for_quality_assessment', success: true },
+  { status: 'paused', success: false },
+]) {
+  test(`a template send with message_status "${status}" reports success=${success}`, async () => {
+    process.env.META_ACCESS_TOKEN = 'test-token';
+    process.env.META_PHONE_NUMBER_ID = 'test-phone-id';
+    process.env.META_API_VERSION = 'v22.0';
+    const { sendTemplateMessage } = await import('../src/meta.js');
+
+    const originalFetch = globalThis.fetch;
+    let messageCalls = 0;
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/messages')) {
+        messageCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              messaging_product: 'whatsapp',
+              messages: [{ id: 'wamid.test', message_status: status }],
+            }),
+        };
+      }
+      return {
+        ok: false,
+        status: 404,
+        headers: { get: () => null },
+        text: async () => 'not found',
+      };
+    };
+
+    try {
+      const result = await sendTemplateMessage({
+        to: '201000000001',
+        templateName: 'order_confirm_iamge',
+        orderedValues: ['Order 1001'],
+        headerImageUrl: 'https://images.example/variant-black.jpg',
+        forceImageHeader: true,
+      });
+      assert.equal(result.success, success);
+      assert.equal(result.messageStatus, status);
+      assert.equal(result.messageId, 'wamid.test');
+      assert.equal(messageCalls, 1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+}
+
 test('a template failure is terminal and never substitutes a configured logo', async () => {
   process.env.META_ACCESS_TOKEN = 'test-token';
   process.env.META_PHONE_NUMBER_ID = 'test-phone-id';
