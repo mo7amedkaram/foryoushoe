@@ -677,39 +677,67 @@ export async function findSendClaimByMessageId(messageId) {
   }
 }
 
+// Distinct real Shopify order ids in a set of claim/log rows.
+function realOrderIds(rows) {
+  return [
+    ...new Set(
+      (rows || [])
+        .map((row) => String(row.shopify_order_id || ''))
+        .filter((orderId) => /^\d+$/.test(orderId))
+    ),
+  ];
+}
+
+// Operator-triggered sends deliberately take no claim, so their provider
+// message id exists only in message_log (variables.__providerMessageId).
+// Claims are checked first; the log is the fallback.
 export async function findOrderByReplyMessageId(messageId) {
   const id = String(messageId || '').trim();
   if (!id) return null;
 
-  const memoryMatches = [...memory.claims.values()]
-    .filter(
+  const memoryClaims = realOrderIds(
+    [...memory.claims.values()].filter(
       (claim) =>
         claim.kind === 'confirm' &&
         claim.status === 'sent' &&
-        String(claim.message_id || '') === id &&
-        /^\d+$/.test(String(claim.shopify_order_id || ''))
+        String(claim.message_id || '') === id
     )
-    .map((claim) => String(claim.shopify_order_id));
-  if (new Set(memoryMatches).size === 1) return memoryMatches[0];
+  );
+  if (memoryClaims.length === 1) return memoryClaims[0];
+
+  const memoryLogs = realOrderIds(
+    memory.logs.filter(
+      (log) =>
+        log.success === true &&
+        String((log.variables && log.variables.__providerMessageId) || '') === id
+    )
+  );
+  if (memoryLogs.length === 1) return memoryLogs[0];
 
   if (!client) return null;
   try {
-    const { data, error } = await client
+    const claims = await client
       .from('send_claims')
       .select('shopify_order_id')
       .eq('kind', 'confirm')
       .eq('status', 'sent')
       .eq('message_id', id)
       .limit(2);
-    if (error) throw error;
-    const orderIds = [
-      ...new Set(
-        (data || [])
-          .map((row) => String(row.shopify_order_id || ''))
-          .filter((orderId) => /^\d+$/.test(orderId))
-      ),
-    ];
-    return orderIds.length === 1 ? orderIds[0] : null;
+    if (claims.error) throw claims.error;
+    const claimOrders = realOrderIds(claims.data);
+    if (claimOrders.length) {
+      return claimOrders.length === 1 ? claimOrders[0] : null;
+    }
+
+    const logs = await client
+      .from('message_log')
+      .select('shopify_order_id')
+      .eq('success', true)
+      .eq('variables->>__providerMessageId', id)
+      .limit(2);
+    if (logs.error) throw logs.error;
+    const logOrders = realOrderIds(logs.data);
+    return logOrders.length === 1 ? logOrders[0] : null;
   } catch (error) {
     console.warn('[supabase] reply-message lookup failed:', error.message);
     return null;
